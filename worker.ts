@@ -15,8 +15,8 @@ import type { ChatAuthorType } from "./src/entities/chat/model/types";
 
 export { ChatRoom } from "./src/durable-objects/chat-room";
 
-// TODO: Cambiar a `false` cuando se quiera reactivar el inicio de sesión por GitHub.
-const BYPASS_GITHUB_AUTH_FOR_TESTS = true;
+// Inicio de sesión real por GitHub OAuth activo.
+const BYPASS_GITHUB_AUTH_FOR_TESTS = false;
 
 function getCookie(request: Request, name: string): string | undefined {
   const header = request.headers.get("Cookie");

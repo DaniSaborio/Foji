@@ -2,7 +2,7 @@ import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { getDb } from "@/db";
 import { newId, newPublicToken } from "@/lib/ids";
 import { computeProgress } from "@/lib/github-app";
-import { getUserToken, progressWithToken } from "@/lib/github-oauth";
+import { progressWithToken, resolveAnyGithubToken, resolveGithubToken } from "@/lib/github-oauth";
 import {
   deleteProjectById,
   getKanbanColumnCounts,
@@ -114,7 +114,10 @@ export async function linkGithubRepo(projectId: string, data: GithubLinkData): P
   await refreshProjectProgress(projectId);
 }
 
-export async function refreshProjectProgress(projectId: string): Promise<void> {
+export async function refreshProjectProgress(
+  projectId: string,
+  actorUserId?: string,
+): Promise<void> {
   const { env } = getCloudflareContext();
   const db = getDb();
   const project = await getProjectDetailModel(db, projectId);
@@ -123,12 +126,15 @@ export async function refreshProjectProgress(projectId: string): Promise<void> {
   try {
     let result: { pct: number; closed: number; total: number } | null = null;
 
-    // Preferir el user token del creador (repos creados por la app).
-    const creatorToken = project.createdBy ? await getUserToken(env, project.createdBy) : null;
-    if (creatorToken) {
-      result = await progressWithToken(creatorToken, project.repoGithub);
+    // Preferir el user token del creador o del socio actual; si no, GitHub App o cualquier socio conectado.
+    const token =
+      (await resolveGithubToken(env, [project.createdBy, actorUserId])) ??
+      (project.installationId ? null : await resolveAnyGithubToken(env));
+
+    if (token) {
+      result = await progressWithToken(token, project.repoGithub);
     } else if (project.installationId) {
-      // Fallback: GitHub App (repos vinculados a mano).
+      // Fallback: GitHub App (repos vinculados con installationId).
       result = await computeProgress(env, {
         installationId: project.installationId,
         repo: project.repoGithub,

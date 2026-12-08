@@ -45,8 +45,8 @@ export async function linkGithubRepoAction(projectId: string, data: GithubLinkDa
 }
 
 export async function refreshProjectProgressAction(projectId: string) {
-  await requireSession();
-  await projectService.refreshProjectProgress(projectId);
+  const session = await requireSession();
+  await projectService.refreshProjectProgress(projectId, session.uid);
   revalidatePath(`/admin/proyectos/${projectId}`);
 }
 

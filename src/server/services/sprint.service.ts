@@ -4,18 +4,21 @@ import { newId } from "@/lib/ids";
 import {
   createIssue,
   getIssueDetail as fetchIssueDetail,
-  getUserToken,
   listIssueComments,
   listIssues,
+  resolveGithubToken,
+  updateIssueState,
   type GithubIssueComment,
   type GithubIssueDetail,
   type GithubIssueLite,
 } from "@/lib/github-oauth";
 import { getProjectDetail } from "@/server/models/project.model";
+import { refreshProjectProgress } from "@/server/services/project.service";
 import {
   countSprintsForProject,
   deleteSprintById,
   deleteTaskById,
+  getTaskById,
   insertSprint,
   insertTask,
   listImportedGithubIssueNumbers,
@@ -23,6 +26,7 @@ import {
   listTasksForProject,
   updateSprintStatus,
   updateTaskColumn,
+  updateTaskGithubIssueState,
   updateTaskSprint,
 } from "@/server/models/sprint.model";
 import { TASK_COLUMN_KEYS, type Task, type TaskColumn, type TaskOrigin } from "@/entities/task/model/types";
@@ -93,9 +97,9 @@ export async function createTask(
   let githubIssueState: "open" | null = null;
 
   const project = await getProjectDetail(db, projectId);
-  if (project?.repoGithub && project.createdBy) {
+  if (project?.repoGithub) {
     const { env } = getCloudflareContext();
-    const token = await getUserToken(env, project.createdBy);
+    const token = await resolveGithubToken(env, [project.createdBy, userId]);
     if (token) {
       try {
         const issue = await createIssue(token, project.repoGithub, {
@@ -123,11 +127,44 @@ export async function createTask(
     githubIssueState,
     createdBy: userId,
   });
+
+  if (githubIssueNumber != null) {
+    await refreshProjectProgress(projectId, userId);
+  }
 }
 
-export async function moveTask(id: string, column: TaskColumn, order: number): Promise<void> {
+export async function moveTask(
+  userId: string,
+  id: string,
+  column: TaskColumn,
+  order: number,
+): Promise<void> {
   if (!TASK_COLUMN_KEYS.includes(column)) return;
-  await updateTaskColumn(getDb(), id, column, order);
+  const db = getDb();
+  const prev = await getTaskById(db, id);
+  await updateTaskColumn(db, id, column, order);
+
+  // Sincronización bidireccional con GitHub cuando una tarea vinculada entra o sale de "hecho".
+  if (!prev || prev.githubIssueNumber == null) return;
+  const wasDone = prev.columnaKanban === "hecho";
+  const isDone = column === "hecho";
+  if (wasDone === isDone) return;
+
+  const project = await getProjectDetail(db, prev.proyectoId);
+  if (!project?.repoGithub) return;
+
+  const { env } = getCloudflareContext();
+  const token = await resolveGithubToken(env, [userId, project.createdBy]);
+  if (!token) return;
+
+  const nextState: "open" | "closed" = isDone ? "closed" : "open";
+  try {
+    await updateIssueState(token, project.repoGithub, prev.githubIssueNumber, nextState);
+    await updateTaskGithubIssueState(db, id, nextState);
+    await refreshProjectProgress(prev.proyectoId, userId);
+  } catch (e) {
+    console.error("[moveTask] no se pudo sincronizar estado del issue en GitHub", e);
+  }
 }
 
 export async function moveTaskToSprint(id: string, sprintId: string | null): Promise<void> {
@@ -164,6 +201,7 @@ export async function importIssueAsTask(
 
 export async function listAvailableGithubIssues(
   projectId: string,
+  actorUserId?: string,
 ): Promise<{ ok: boolean; issues?: GithubIssueLite[]; error?: string }> {
   const { env } = getCloudflareContext();
   const db = getDb();
@@ -171,8 +209,8 @@ export async function listAvailableGithubIssues(
   const project = await getProjectDetail(db, projectId);
   if (!project?.repoGithub) return { ok: false, error: "El proyecto no tiene repo vinculado." };
 
-  const token = project.createdBy ? await getUserToken(env, project.createdBy) : null;
-  if (!token) return { ok: false, error: "El creador del proyecto no tiene GitHub conectado." };
+  const token = await resolveGithubToken(env, [project.createdBy, actorUserId]);
+  if (!token) return { ok: false, error: "Conecta tu cuenta de GitHub en Perfil para cargar issues." };
 
   try {
     const open = await listIssues(token, project.repoGithub, { state: "open" });
@@ -189,6 +227,7 @@ export async function listAvailableGithubIssues(
 export async function getTaskIssueDetail(
   projectId: string,
   issueNumber: number,
+  actorUserId?: string,
 ): Promise<{
   ok: boolean;
   detail?: GithubIssueDetail;
@@ -201,8 +240,8 @@ export async function getTaskIssueDetail(
   const project = await getProjectDetail(db, projectId);
   if (!project?.repoGithub) return { ok: false, error: "El proyecto no tiene repo vinculado." };
 
-  const token = project.createdBy ? await getUserToken(env, project.createdBy) : null;
-  if (!token) return { ok: false, error: "El creador del proyecto no tiene GitHub conectado." };
+  const token = await resolveGithubToken(env, [project.createdBy, actorUserId]);
+  if (!token) return { ok: false, error: "Conecta tu cuenta de GitHub en Perfil para ver el detalle." };
 
   try {
     const [detail, comments] = await Promise.all([

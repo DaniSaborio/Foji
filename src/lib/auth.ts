@@ -6,8 +6,8 @@ import { getDb } from "@/db";
 import { usuarios } from "@/db/schema";
 import { SESSION_COOKIE, verifySession, type SessionPayload } from "./session";
 
-// TODO: Cambiar a `false` cuando se quiera reactivar el inicio de sesión por GitHub.
-export const BYPASS_GITHUB_AUTH_FOR_TESTS = true;
+// Inicio de sesión real por GitHub OAuth activo.
+export const BYPASS_GITHUB_AUTH_FOR_TESTS = false;
 
 export const TEST_USER = {
   id: "test-user-local",

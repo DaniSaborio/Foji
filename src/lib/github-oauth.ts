@@ -2,7 +2,7 @@
 // user access token. Con ese token creamos el repo en SU cuenta, issues, webhook
 // y leemos el progreso. Los tokens se guardan cifrados (AES-GCM) en D1.
 
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { dbFromEnv } from "@/db";
 import { githubCuentas, usuarios } from "@/db/schema";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
@@ -14,12 +14,49 @@ const GH_HEADERS = {
   "X-GitHub-Api-Version": "2022-11-28",
 };
 
+export class GithubApiError extends Error {
+  status: number;
+  body: string;
+  constructor(path: string, status: number, body: string) {
+    super(`GitHub ${path} ${status}: ${body}`);
+    this.name = "GithubApiError";
+    this.status = status;
+    this.body = body;
+  }
+}
+
+export function getGithubClientId(env: CloudflareEnv): string {
+  return (env.GITHUB_APP_CLIENT_ID || env.GITHUB_CLIENT_ID || "").trim();
+}
+
+export function getGithubClientSecret(env: CloudflareEnv): string {
+  return (env.GITHUB_APP_CLIENT_SECRET || env.GITHUB_CLIENT_SECRET || "").trim();
+}
+
+export function isGithubOAuthConfigured(env: CloudflareEnv): boolean {
+  return Boolean(getGithubClientId(env) && getGithubClientSecret(env));
+}
+
+export function getMissingAuthConfigError(env: CloudflareEnv): string | null {
+  if (!getGithubClientId(env)) return "config_client_id";
+  if (!getGithubClientSecret(env)) return "config_client_secret";
+  if (!env.SESSION_SECRET) return "config_session";
+  return null;
+}
+
 export interface GithubUser {
   login: string;
   id: number;
   avatar_url: string;
   name?: string | null;
   email?: string | null;
+}
+
+export function hasAllowedLogins(env: CloudflareEnv): boolean {
+  return (env.GITHUB_ALLOWED_LOGINS ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean).length > 0;
 }
 
 // ¿Este login de GitHub está en la lista blanca de socios?
@@ -31,13 +68,28 @@ export function isAllowed(env: CloudflareEnv, login: string): boolean {
   return allowed.length > 0 && allowed.includes(login.toLowerCase());
 }
 
-// Encuentra el usuario ligado a esta cuenta GitHub, o lo crea (login = GitHub).
+// Encuentra el usuario ligado a esta cuenta GitHub (o al socio actual si está
+// reconectando desde Perfil, o por email existente), o lo crea si es nuevo.
 export async function findOrCreateUser(
   env: CloudflareEnv,
   user: GithubUser,
+  preferredUserId?: string,
 ): Promise<{ id: string; nombre: string; email: string }> {
   const db = dbFromEnv(env);
 
+  // 1. Si el socio inició la conexión desde Perfil estando ya autenticado,
+  // vinculamos a su usuario actual (a menos que esa cuenta de GitHub ya
+  // pertenezca a otro usuario distinto).
+  if (preferredUserId) {
+    const current = await db
+      .select({ id: usuarios.id, nombre: usuarios.nombre, email: usuarios.email })
+      .from(usuarios)
+      .where(eq(usuarios.id, preferredUserId))
+      .get();
+    if (current) return current;
+  }
+
+  // 2. Buscar por github_user_id en github_cuentas.
   const existing = await db
     .select({ usuarioId: githubCuentas.usuarioId })
     .from(githubCuentas)
@@ -53,10 +105,26 @@ export async function findOrCreateUser(
     if (u) return u;
   }
 
+  // 3. Buscar por email (evita colisión UNIQUE si se desconectó GitHub antes
+  // o si el socio fue creado mediante seed).
+  const normalizedEmail = (
+    user.email || `${user.login}@users.noreply.github.com`
+  )
+    .trim()
+    .toLowerCase();
+
+  const byEmail = await db
+    .select({ id: usuarios.id, nombre: usuarios.nombre, email: usuarios.email })
+    .from(usuarios)
+    .where(sql`lower(${usuarios.email}) = ${normalizedEmail}`)
+    .get();
+
+  if (byEmail) return byEmail;
+
   const newUser = {
     id: newId(),
     nombre: user.name || user.login,
-    email: user.email || `${user.login}@users.noreply.github.com`,
+    email: normalizedEmail,
     passwordHash: "github", // login por GitHub, sin contraseña
   };
   await db.insert(usuarios).values(newUser);
@@ -81,12 +149,12 @@ export function authorizeUrl(
   state: string,
 ): string {
   const p = new URLSearchParams({
-    client_id: env.GITHUB_APP_CLIENT_ID ?? "",
+    client_id: getGithubClientId(env),
     redirect_uri: redirectUri,
     state,
     // OAuth App: pide acceso a repos (crear repo/issues privados) + identidad.
     // GitHub App: ignora `scope` (usa los permisos definidos en la app).
-    scope: "read:user repo",
+    scope: "read:user user:email repo",
     allow_signup: "false",
   });
   return `https://github.com/login/oauth/authorize?${p.toString()}`;
@@ -99,10 +167,14 @@ export async function exchangeCode(
 ): Promise<TokenResponse> {
   const res = await fetch("https://github.com/login/oauth/access_token", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      "User-Agent": GH_HEADERS["User-Agent"],
+    },
     body: JSON.stringify({
-      client_id: env.GITHUB_APP_CLIENT_ID,
-      client_secret: env.GITHUB_APP_CLIENT_SECRET,
+      client_id: getGithubClientId(env),
+      client_secret: getGithubClientSecret(env),
       code,
       redirect_uri: redirectUri,
     }),
@@ -116,10 +188,14 @@ async function refreshToken(
 ): Promise<TokenResponse> {
   const res = await fetch("https://github.com/login/oauth/access_token", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      "User-Agent": GH_HEADERS["User-Agent"],
+    },
     body: JSON.stringify({
-      client_id: env.GITHUB_APP_CLIENT_ID,
-      client_secret: env.GITHUB_APP_CLIENT_SECRET,
+      client_id: getGithubClientId(env),
+      client_secret: getGithubClientSecret(env),
       grant_type: "refresh_token",
       refresh_token: refresh,
     }),
@@ -205,6 +281,36 @@ export async function getUserToken(
   return tok.access_token;
 }
 
+// Resuelve un token válido probando en orden los usuarioIds indicados (evita duplicados/nulos).
+export async function resolveGithubToken(
+  env: CloudflareEnv,
+  preferredUserIds: Array<string | null | undefined>,
+): Promise<string | null> {
+  const seen = new Set<string>();
+  for (const uid of preferredUserIds) {
+    if (!uid || seen.has(uid)) continue;
+    seen.add(uid);
+    const token = await getUserToken(env, uid);
+    if (token) return token;
+  }
+  return null;
+}
+
+// Fallback para webhooks sin installationId: devuelve un token válido de cualquier socio conectado.
+export async function resolveAnyGithubToken(
+  env: CloudflareEnv,
+): Promise<string | null> {
+  const db = dbFromEnv(env);
+  const accounts = await db
+    .select({ usuarioId: githubCuentas.usuarioId })
+    .from(githubCuentas)
+    .all();
+  return resolveGithubToken(
+    env,
+    accounts.map((a) => a.usuarioId),
+  );
+}
+
 // --- REST helpers con user token ---
 
 async function ghFetch<T>(
@@ -214,10 +320,15 @@ async function ghFetch<T>(
 ): Promise<T> {
   const res = await fetch(`https://api.github.com${path}`, {
     ...init,
-    headers: { ...GH_HEADERS, Authorization: `Bearer ${token}`, ...(init?.headers ?? {}) },
+    headers: {
+      ...GH_HEADERS,
+      ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      Authorization: `Bearer ${token}`,
+      ...(init?.headers ?? {}),
+    },
   });
   if (!res.ok) {
-    throw new Error(`GitHub ${path} ${res.status}: ${await res.text()}`);
+    throw new GithubApiError(path, res.status, await res.text());
   }
   return (await res.json()) as T;
 }
@@ -227,6 +338,7 @@ export interface Repo {
   html_url: string;
   owner: { login: string };
   name: string;
+  private?: boolean;
 }
 
 export async function createRepo(
@@ -244,6 +356,14 @@ export async function createRepo(
   });
 }
 
+// Lista los repositorios accesibles por el socio, ordenados por actividad reciente.
+export async function listUserRepos(token: string): Promise<Repo[]> {
+  return ghFetch<Repo[]>(
+    token,
+    "/user/repos?sort=updated&per_page=50&affiliation=owner,collaborator,organization_member",
+  );
+}
+
 // Verifica que el token tenga acceso al repo y devuelve sus datos.
 // Lanza si no existe o el usuario no tiene permiso.
 export async function getRepo(token: string, repo: string): Promise<Repo> {
@@ -253,11 +373,27 @@ export async function getRepo(token: string, repo: string): Promise<Repo> {
 export async function createIssue(
   token: string,
   repo: string,
-  opts: { title: string; body?: string },
+  opts: { title: string; body?: string; labels?: string[] },
 ): Promise<{ number: number; html_url: string }> {
   return ghFetch(token, `/repos/${repo}/issues`, {
     method: "POST",
-    body: JSON.stringify({ title: opts.title, body: opts.body ?? "" }),
+    body: JSON.stringify({
+      title: opts.title,
+      body: opts.body ?? "",
+      ...(opts.labels?.length ? { labels: opts.labels } : {}),
+    }),
+  });
+}
+
+export async function updateIssueState(
+  token: string,
+  repo: string,
+  issueNumber: number,
+  state: "open" | "closed",
+): Promise<void> {
+  await ghFetch(token, `/repos/${repo}/issues/${issueNumber}`, {
+    method: "PATCH",
+    body: JSON.stringify({ state }),
   });
 }
 
@@ -280,6 +416,26 @@ export async function createWebhook(
       },
     }),
   });
+}
+
+// Crea el webhook si no existe todavía (ignora 422 "Hook already exists").
+export async function ensureWebhook(
+  token: string,
+  repo: string,
+  opts: { url: string; secret: string },
+): Promise<void> {
+  try {
+    await createWebhook(token, repo, opts);
+  } catch (e) {
+    if (
+      e instanceof GithubApiError &&
+      e.status === 422 &&
+      e.body.toLowerCase().includes("already exists")
+    ) {
+      return;
+    }
+    throw e;
+  }
 }
 
 export interface GithubIssueLite {
@@ -375,16 +531,12 @@ export async function listIssueComments(
   );
 }
 
-// Progreso = issues cerrados / totales (excluye PRs). Usa el user token.
+// Progreso = issues cerrados / totales (excluye PRs, paginado). Usa el user token.
 export async function progressWithToken(
   token: string,
   repo: string,
 ): Promise<{ pct: number; closed: number; total: number }> {
-  const issues = await ghFetch<Array<{ state: string; pull_request?: unknown }>>(
-    token,
-    `/repos/${repo}/issues?state=all&per_page=100`,
-  );
-  const real = issues.filter((i) => !i.pull_request);
+  const real = await listIssues(token, repo, { state: "all", maxPages: 5 });
   const closed = real.filter((i) => i.state === "closed").length;
   const total = real.length;
   return { closed, total, pct: total === 0 ? 0 : Math.round((closed / total) * 100) };

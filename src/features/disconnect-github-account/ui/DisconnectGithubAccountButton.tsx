@@ -16,7 +16,7 @@ export function DisconnectGithubAccountButton() {
         })
       }
       disabled={pending}
-      className="btn-danger"
+      className="btn-danger text-xs"
     >
       {pending ? "…" : "Desconectar"}
     </button>

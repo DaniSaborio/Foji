@@ -1,0 +1,154 @@
+%% ============================================================================
+%% FŌJI (FORGE/SH) — DIAGRAMA DE FLUJO COMPLETO DEL PROYECTO
+%% Stack: Next.js 16 (App Router) + OpenNext Cloudflare + D1 (Drizzle) + Durable Objects + GitHub OAuth/Webhooks
+%% ============================================================================
+
+flowchart TD
+    %% --- ACTORES EXTERNOS ---
+    SOCIO(["Socio FORGE/SH - Navegador"])
+    CLIENTE(["Cliente Externo - Navegador"])
+    GITHUB(["GitHub API y Webhooks"])
+    TELEGRAM(["Telegram Bot API"])
+
+    %% --- BORDE CLOUDFLARE ---
+    subgraph EDGE["1. Cloudflare Workers Edge - worker.ts"]
+        ENTRY["worker.ts fetch() - Punto de entrada único"]
+        IS_WS{"¿Ruta /api/chat con Upgrade: websocket?"}
+        WS_AUTH["handleChatUpgrade() - Valida ?token= cliente o cookie foji_session socio"]
+        OPENNEXT["OpenNext Handler (.open-next/worker.js) - Next.js App Router"]
+    end
+
+    %% --- AUTENTICACIÓN Y SESIÓN ---
+    subgraph AUTH["2. Autenticación OAuth y Sesiones"]
+        LOGIN_PAGE["/login - Botón Entrar con GitHub"]
+        AUTH_START["GET /api/auth/github o /api/github/connect - Firma state HMAC anti-CSRF"]
+        AUTH_CB["GET /api/github/callback - Valida state, canjea code por token, valida GITHUB_ALLOWED_LOGINS"]
+        USER_UPSERT["findOrCreateUser() + saveGithubAccount() - Cifra tokens AES-256-GCM en D1"]
+        COOKIE["Cookie foji_session - HMAC-SHA256 HttpOnly"]
+        GUARD["requireSession() en src/lib/auth.ts - Protege /admin/* y Server Actions"]
+        LOGOUT["POST /api/auth/logout - Limpia cookie de sesión"]
+    end
+
+    %% --- PANEL ADMIN ---
+    subgraph ADMIN["3. Panel de Socios - /admin/*"]
+        LAYOUT["src/app/admin/layout.tsx - Header FORGE/SH + Estado @github + Logout"]
+        DASH["/admin - Resumen métricas + Bandeja de mensajes sin leer"]
+        KANBAN["/admin/kanban - Tablero Drag & Drop ideas/proyectos + Comentarios"]
+        PROJ["/admin/proyectos/[id] - Expediente: Etapas, Progreso, Portal, Clientes, Chat"]
+        SPRINT["SprintBoard - Sprints, Backlog, Tareas Drag & Drop + Pool Issues GitHub"]
+        BUGS["/admin/bugs - Bug Tracker global por prioridad y estado"]
+        CRM["/admin/clientes y [id] - Mini-CRM N:N clientes y proyectos"]
+        PROFILE["/admin/profile - Identidad socio + Conectar/Reconectar/Desconectar GitHub"]
+    end
+
+    %% --- PORTAL PÚBLICO ---
+    subgraph PORTAL["4. Portal Público del Cliente - /p/[token]"]
+        PUB_PAGE["/p/[token] - Verifica proyecto activo + Rate Limit IP"]
+        PUB_VIEW["Vista solo lectura: Etapa actual, % Progreso, Bitácora Roadmap"]
+        PUB_CHAT["PublicChat - Hook useChat() con reconexión exponencial"]
+    end
+
+    %% --- CAPA SERVIDOR (BACKEND) ---
+    subgraph BACKEND["5. Backend - Server Actions, Services y Models"]
+        ACTIONS["Server Actions - src/app/admin/actions/* y sprint-actions.ts"]
+        SERVICES["Services - src/server/services/* (project, sprint, bug, client, stage, profile, public-project)"]
+        MODELS["Models - src/server/models/* (consultas Drizzle ORM)"]
+        GH_LIB["src/lib/github-oauth.ts y github-app.ts - REST API, tokens cifrados, progreso, webhooks"]
+        WEBHOOK["POST /api/webhooks/github - Verifica firma X-Hub-Signature-256"]
+    end
+
+    %% --- REALTIME Y NOTIFICACIONES ---
+    subgraph REALTIME["6. Tiempo Real y Alertas"]
+        DO_CHAT["Durable Object ChatRoom - src/durable-objects/chat-room.ts (WebSockets con hibernación)"]
+        NOTIFY["src/lib/notifications.ts - notifyPartners()"]
+    end
+
+    %% --- PERSISTENCIA D1 ---
+    subgraph DB["7. Cloudflare D1 (SQLite + Drizzle ORM) - src/db/schema.ts"]
+        T_AUTH[("usuarios / github_cuentas")]
+        T_PROJ[("proyectos / etapas / ideas_comentarios / eventos_progreso")]
+        T_WORK[("sprints / tareas / bugs")]
+        T_CRM[("clientes / proyecto_clientes")]
+        T_CHAT[("mensajes_chat")]
+    end
+
+    %% === CONEXIONES DE ENTRADA ===
+    SOCIO --> ENTRY
+    CLIENTE --> ENTRY
+    GITHUB -- "Webhook POST issues / push / milestone" --> ENTRY
+
+    ENTRY --> IS_WS
+    IS_WS -- "Sí (WebSocket)" --> WS_AUTH
+    IS_WS -- "No (HTTP)" --> OPENNEXT
+
+    %% === FLUJO DE CHAT EN TIEMPO REAL ===
+    WS_AUTH -- "Autorizado: inyecta headers X-Chat-*" --> DO_CHAT
+    WS_AUTH -. "Valida tokenPublico o sesión" .-> T_PROJ
+    DO_CHAT -- "Persiste mensaje" --> T_CHAT
+    DO_CHAT -- "Broadcast WS a socios y cliente" --> SOCIO
+    DO_CHAT -- "Broadcast WS" --> CLIENTE
+    DO_CHAT -- "Si escribe el cliente: ctx.waitUntil()" --> NOTIFY
+    NOTIFY --> TELEGRAM
+
+    %% === FLUJO DE LOGIN OAUTH ===
+    OPENNEXT --> LOGIN_PAGE
+    LOGIN_PAGE --> AUTH_START
+    AUTH_START -- "Redirige a github.com/login/oauth/authorize" --> GITHUB
+    GITHUB -- "Redirige con ?code y ?state" --> AUTH_CB
+    AUTH_CB -- "Canjea code y consulta GET /user" --> GITHUB
+    AUTH_CB --> USER_UPSERT
+    USER_UPSERT --> T_AUTH
+    AUTH_CB --> COOKIE
+    COOKIE --> GUARD
+
+    %% === FLUJO PANEL ADMIN ===
+    OPENNEXT --> GUARD
+    GUARD -- "Sin sesión válida" --> LOGIN_PAGE
+    GUARD -- "Sesión válida" --> LAYOUT
+    LAYOUT --> DASH
+    LAYOUT --> KANBAN
+    LAYOUT --> PROJ
+    LAYOUT --> BUGS
+    LAYOUT --> CRM
+    LAYOUT --> PROFILE
+    LAYOUT --> LOGOUT
+
+    PROJ --> SPRINT
+    PROFILE -- "Conectar / Reconectar" --> AUTH_START
+
+    %% === FLUJO PORTAL PÚBLICO ===
+    OPENNEXT --> PUB_PAGE
+    PUB_PAGE --> SERVICES
+    PUB_PAGE --> PUB_VIEW
+    PUB_PAGE --> PUB_CHAT
+    PUB_CHAT -- "WebSocket /api/chat?token=..." --> ENTRY
+
+    %% === FLUJO BACKEND Y SINCRONIZACIÓN GITHUB ===
+    DASH --> SERVICES
+    KANBAN --> ACTIONS
+    PROJ --> ACTIONS
+    SPRINT --> ACTIONS
+    BUGS --> ACTIONS
+    CRM --> ACTIONS
+    PROFILE --> ACTIONS
+
+    ACTIONS --> GUARD
+    ACTIONS --> SERVICES
+    SERVICES --> MODELS
+    SERVICES --> GH_LIB
+
+    GH_LIB -- "Crear repo / listar repos / crear-cerrar issues / registrar webhook / leer comentarios" --> GITHUB
+    GH_LIB -. "Lee y refresca token cifrado" .-> T_AUTH
+
+    %% === FLUJO WEBHOOKS ENTRANTES ===
+    OPENNEXT --> WEBHOOK
+    WEBHOOK -- "Recalcula progreso y sincroniza tareas/bugs" --> GH_LIB
+    WEBHOOK --> T_PROJ
+    WEBHOOK --> T_WORK
+
+    %% === PERSISTENCIA DESDE MODELS ===
+    MODELS --> T_AUTH
+    MODELS --> T_PROJ
+    MODELS --> T_WORK
+    MODELS --> T_CRM
+    MODELS --> T_CHAT

@@ -1,12 +1,31 @@
 import { requireSession } from "@/lib/auth";
 import { getProfileData } from "@/server/services/profile.service";
 import { GithubAccountCard, GithubMark } from "@/entities/github-account/ui/GithubAccountCard";
+import { DisconnectGithubAccountButton } from "@/features/disconnect-github-account/ui/DisconnectGithubAccountButton";
 
 export const dynamic = "force-dynamic";
 
-export default async function ProfilePage() {
+const PROFILE_ERRORS: Record<string, string> = {
+  oauth: "La conexión con GitHub falló o expiró. Intenta de nuevo.",
+  token: "No se pudo obtener el token de acceso de GitHub.",
+  denied: "Esa cuenta de GitHub no está en la lista de socios autorizados.",
+  config: "Faltan variables de entorno de GitHub OAuth o SESSION_SECRET.",
+  config_client_id: "Falta GITHUB_CLIENT_ID (o GITHUB_APP_CLIENT_ID).",
+  config_client_secret: "Falta GITHUB_CLIENT_SECRET (o GITHUB_APP_CLIENT_SECRET).",
+  config_session: "Falta SESSION_SECRET.",
+  config_allowed: "Falta GITHUB_ALLOWED_LOGINS.",
+};
+
+export default async function ProfilePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ error?: string; connected?: string }>;
+}) {
   const session = await requireSession();
-  const { githubAccount } = await getProfileData(session.uid);
+  const [{ githubAccount }, { error, connected }] = await Promise.all([
+    getProfileData(session.uid),
+    searchParams,
+  ]);
 
   return (
     <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
@@ -62,13 +81,39 @@ export default async function ProfilePage() {
           </p>
         </div>
 
-        {githubAccount ? (
-          <GithubAccountCard account={githubAccount} />
-        ) : (
-          <p className="mt-5 border border-forge-gold/40 bg-forge-orange/15 p-3 font-mono text-xs text-forge-gold">
-            No hay cuenta de GitHub vinculada. Cierra sesión y vuelve a entrar con
-            GitHub.
+        {connected === "1" && (
+          <p className="mt-4 border border-forge-mint/40 bg-forge-mint/10 px-3 py-2 font-mono text-xs text-forge-mint">
+            Cuenta de GitHub conectada y lista para operar repositorios e issues.
           </p>
+        )}
+
+        {error && PROFILE_ERRORS[error] && (
+          <p className="mt-4 border border-pink-500/50 bg-pink-500/15 px-3 py-2 font-mono text-xs text-pink-300">
+            {PROFILE_ERRORS[error]}
+          </p>
+        )}
+
+        {githubAccount ? (
+          <div>
+            <GithubAccountCard account={githubAccount} />
+            <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+              <a href="/api/github/connect" className="btn-ghost text-xs">
+                Reconectar permisos
+              </a>
+              <DisconnectGithubAccountButton />
+            </div>
+          </div>
+        ) : (
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border border-forge-gold/40 bg-forge-orange/15 p-3">
+            <p className="font-mono text-xs text-forge-gold">
+              No hay cuenta de GitHub vinculada. Conéctala para crear repos y
+              sincronizar issues.
+            </p>
+            <a href="/api/github/connect" className="btn-primary text-xs">
+              <GithubMark />
+              Conectar GitHub
+            </a>
+          </div>
         )}
       </section>
 

@@ -7,6 +7,11 @@ const ERRORS: Record<string, string> = {
   oauth: "El inicio de sesión con GitHub falló o expiró. Intenta de nuevo.",
   token: "No se pudo obtener el acceso de GitHub.",
   denied: "Tu cuenta de GitHub no está autorizada para este panel.",
+  config: "Faltan variables de entorno de GitHub OAuth o SESSION_SECRET en el entorno.",
+  config_client_id: "Falta la variable de entorno GITHUB_CLIENT_ID (o GITHUB_APP_CLIENT_ID).",
+  config_client_secret: "Falta la variable de entorno GITHUB_CLIENT_SECRET (o GITHUB_APP_CLIENT_SECRET).",
+  config_session: "Falta la variable de entorno SESSION_SECRET.",
+  config_allowed: "Falta la variable de entorno GITHUB_ALLOWED_LOGINS.",
 };
 
 export default async function LoginPage({

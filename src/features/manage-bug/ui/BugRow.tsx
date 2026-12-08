@@ -76,6 +76,16 @@ export function BugRow({
               Sin proyecto
             </span>
           )}
+          {bug.githubIssueUrl && bug.githubIssueNumber != null && (
+            <a
+              href={bug.githubIssueUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="rounded-none border border-violet-500/40 bg-violet-500/10 px-2 py-0.5 text-violet-300 hover:underline"
+            >
+              GH #{bug.githubIssueNumber} ↗
+            </a>
+          )}
           <span>{formatDate(bug.createdAt)}</span>
         </div>
 

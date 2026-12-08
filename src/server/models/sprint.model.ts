@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, isNotNull } from "drizzle-orm";
 import { getDb } from "@/db";
 import { sprints, tareas, type ColumnaTarea } from "@/db/schema";
 import type { Sprint, SprintStatus } from "@/entities/sprint/model/types";
@@ -163,6 +163,24 @@ export async function deleteTaskById(
   await db.delete(tareas).where(eq(tareas.id, id));
 }
 
+export async function getTaskById(
+  db: ReturnType<typeof getDb>,
+  id: string,
+) {
+  return db.select().from(tareas).where(eq(tareas.id, id)).get();
+}
+
+export async function updateTaskGithubIssueState(
+  db: ReturnType<typeof getDb>,
+  id: string,
+  state: "open" | "closed",
+): Promise<void> {
+  await db
+    .update(tareas)
+    .set({ githubIssueState: state, actualizadoEn: new Date().toISOString() })
+    .where(eq(tareas.id, id));
+}
+
 export async function listImportedGithubIssueNumbers(
   db: ReturnType<typeof getDb>,
   projectId: string,
@@ -170,7 +188,7 @@ export async function listImportedGithubIssueNumbers(
   const rows = await db
     .select({ n: tareas.githubIssueNumber })
     .from(tareas)
-    .where(and(eq(tareas.proyectoId, projectId), eq(tareas.origen, "github_import")))
+    .where(and(eq(tareas.proyectoId, projectId), isNotNull(tareas.githubIssueNumber)))
     .all();
   return new Set(rows.map((r) => r.n));
 }

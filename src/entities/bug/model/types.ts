@@ -12,6 +12,8 @@ export interface Bug {
   status: Status;
   projectId: string | null;
   projectName: string | null;
+  githubIssueNumber: number | null;
+  githubIssueUrl: string | null;
   createdAt: string;
   resolvedAt: string | null;
 }

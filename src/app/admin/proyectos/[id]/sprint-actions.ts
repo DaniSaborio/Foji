@@ -58,8 +58,8 @@ export async function moveTaskAction(
   column: TaskColumn,
   order: number,
 ) {
-  await requireSession();
-  await sprintService.moveTask(taskId, column, order);
+  const session = await requireSession();
+  await sprintService.moveTask(session.uid, taskId, column, order);
   revalidatePath(`/admin/proyectos/${projectId}`);
 }
 
@@ -95,8 +95,8 @@ export async function importIssueAsTaskAction(
 export async function listAvailableGithubIssuesAction(
   projectId: string,
 ): Promise<{ ok: boolean; issues?: GithubIssueLite[]; error?: string }> {
-  await requireSession();
-  return sprintService.listAvailableGithubIssues(projectId);
+  const session = await requireSession();
+  return sprintService.listAvailableGithubIssues(projectId, session.uid);
 }
 
 export async function getTaskIssueDetailAction(
@@ -108,6 +108,6 @@ export async function getTaskIssueDetailAction(
   comments?: GithubIssueComment[];
   error?: string;
 }> {
-  await requireSession();
-  return sprintService.getTaskIssueDetail(projectId, issueNumber);
+  const session = await requireSession();
+  return sprintService.getTaskIssueDetail(projectId, issueNumber, session.uid);
 }

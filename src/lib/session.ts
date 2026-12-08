@@ -84,10 +84,12 @@ export async function verifySession(
   }
 }
 
-export function sessionCookieString(token: string): string {
-  return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${MAX_AGE_SECONDS}`;
+export function sessionCookieString(token: string, secure = true): string {
+  const sec = secure ? "; Secure" : "";
+  return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly${sec}; SameSite=Lax; Max-Age=${MAX_AGE_SECONDS}`;
 }
 
-export function clearCookieString(): string {
-  return `${SESSION_COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+export function clearCookieString(secure = true): string {
+  const sec = secure ? "; Secure" : "";
+  return `${SESSION_COOKIE}=; Path=/; HttpOnly${sec}; SameSite=Lax; Max-Age=0`;
 }

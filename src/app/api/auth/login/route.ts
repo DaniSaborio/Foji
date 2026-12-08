@@ -39,12 +39,20 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  if (!env.SESSION_SECRET) {
+    return NextResponse.json(
+      { error: "Configuración de sesión incompleta" },
+      { status: 500 },
+    );
+  }
+
   const token = await signSession(
     { uid: user.id, nombre: user.nombre, email: user.email },
     env.SESSION_SECRET,
   );
 
+  const isSecure = new URL(req.url).protocol === "https:";
   const res = NextResponse.json({ ok: true });
-  res.headers.set("Set-Cookie", sessionCookieString(token));
+  res.headers.set("Set-Cookie", sessionCookieString(token, isSecure));
   return res;
 }

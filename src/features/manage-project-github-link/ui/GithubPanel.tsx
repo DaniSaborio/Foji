@@ -2,7 +2,11 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { createRepoForIdeaAction, linkExistingRepoAction } from "@/app/admin/actions/github";
+import {
+  createRepoForIdeaAction,
+  linkExistingRepoAction,
+  listMyGithubReposAction,
+} from "@/app/admin/actions/github";
 import { refreshProjectProgressAction } from "@/app/admin/actions/proyectos";
 
 export function GithubPanel({
@@ -22,6 +26,20 @@ export function GithubPanel({
   const [error, setError] = useState<string | null>(null);
   const [linking, setLinking] = useState(false);
   const [repo, setRepo] = useState(repoGithub ?? "");
+  const [reposList, setReposList] = useState<Array<{ fullName: string; isPrivate: boolean }> | null>(null);
+  const [loadingRepos, setLoadingRepos] = useState(false);
+
+  function openLinking() {
+    setError(null);
+    setLinking(true);
+    if (!reposList && creatorLogin) {
+      setLoadingRepos(true);
+      listMyGithubReposAction(projectId).then((res) => {
+        setLoadingRepos(false);
+        if (res.ok && res.repos) setReposList(res.repos);
+      });
+    }
+  }
 
   function createRepo() {
     setError(null);
@@ -96,7 +114,7 @@ export function GithubPanel({
                 {pending ? "Creando…" : "Crear repositorio"}
               </button>
               <button
-                onClick={() => setLinking((v) => !v)}
+                onClick={() => (linking ? setLinking(false) : openLinking())}
                 disabled={!creatorLogin}
                 className="btn-ghost text-xs"
               >
@@ -126,23 +144,47 @@ export function GithubPanel({
 
         {/* Vincular repo existente por OAuth (sin Installation ID) */}
         {linking && (
-          <div className="mt-3 border-t border-white/10 pt-3">
+          <div className="mt-3 space-y-2.5 border-t border-white/10 pt-3">
+            {loadingRepos && (
+              <p className="font-mono text-[11px] text-slate-400">
+                Cargando tus repositorios de GitHub…
+              </p>
+            )}
+            {reposList && reposList.length > 0 && (
+              <label className="block">
+                <span className="label">Elegir de tus repositorios</span>
+                <select
+                  value={reposList.some((r) => r.fullName === repo) ? repo : ""}
+                  onChange={(e) => {
+                    if (e.target.value) setRepo(e.target.value);
+                  }}
+                  className="input text-xs"
+                >
+                  <option value="">— Seleccionar repositorio —</option>
+                  {reposList.map((r) => (
+                    <option key={r.fullName} value={r.fullName}>
+                      {r.fullName} {r.isPrivate ? "(privado)" : "(público)"}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label className="block">
               <span className="label">Repositorio existente (owner/repo o URL)</span>
               <input
                 value={repo}
                 onChange={(e) => setRepo(e.target.value)}
-                placeholder="JaimeCordero26/mi-repo"
+                placeholder="owner/mi-repo"
                 autoFocus
                 className="input"
               />
             </label>
-            <p className="mt-1.5 font-mono text-xs text-slate-500">
+            <p className="font-mono text-xs text-slate-500">
               Debe pertenecer a{" "}
               <span className="text-slate-300">@{creatorLogin}</span> o ser accesible
-              con su cuenta.
+              con tu cuenta.
             </p>
-            <div className="mt-3 flex gap-2">
+            <div className="flex gap-2">
               <button
                 onClick={linkExisting}
                 disabled={pending || !repo.trim()}
@@ -167,7 +209,7 @@ export function GithubPanel({
         <button
           onClick={() => {
             setRepo("");
-            setLinking(true);
+            openLinking();
           }}
           className="mt-4 self-start font-mono text-xs uppercase tracking-wider text-slate-500 hover:text-slate-300"
         >

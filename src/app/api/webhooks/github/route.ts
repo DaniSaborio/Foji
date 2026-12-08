@@ -2,9 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
-import { eventosProgreso, proyectos, tareas } from "@/db/schema";
+import { bugs, eventosProgreso, proyectos, tareas } from "@/db/schema";
 import { newId } from "@/lib/ids";
 import { computeProgress, verifyWebhookSignature } from "@/lib/github-app";
+import {
+  progressWithToken,
+  resolveAnyGithubToken,
+  resolveGithubToken,
+} from "@/lib/github-oauth";
 
 export const dynamic = "force-dynamic";
 
@@ -70,18 +75,30 @@ export async function POST(req: NextRequest) {
     let pct = proj.progresoPct;
 
     // Recompute progress on events that can change issue counts.
-    if ((event === "issues" || event === "milestone") && proj.installationId) {
+    if (event === "issues" || event === "milestone") {
       try {
-        const result = await computeProgress(env, {
-          installationId: proj.installationId,
-          repo: fullName,
-          milestoneId: proj.milestoneId,
-        });
-        pct = result.pct;
-        await db
-          .update(proyectos)
-          .set({ progresoPct: pct })
-          .where(eq(proyectos.id, proj.id));
+        let result: { pct: number; closed: number; total: number } | null = null;
+        const oauthToken =
+          (await resolveGithubToken(env, [proj.creadoPor])) ??
+          (proj.installationId ? null : await resolveAnyGithubToken(env));
+
+        if (oauthToken) {
+          result = await progressWithToken(oauthToken, fullName);
+        } else if (proj.installationId) {
+          result = await computeProgress(env, {
+            installationId: proj.installationId,
+            repo: fullName,
+            milestoneId: proj.milestoneId,
+          });
+        }
+
+        if (result) {
+          pct = result.pct;
+          await db
+            .update(proyectos)
+            .set({ progresoPct: pct })
+            .where(eq(proyectos.id, proj.id));
+        }
       } catch (e) {
         console.error("[webhook] progress compute failed", e);
       }
@@ -97,17 +114,27 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Sincroniza la tarea vinculada (si existe) con el estado real del issue.
+    // Sincroniza tareas y bugs vinculados (si existen) con el estado real del issue.
     if (event === "issues" && (payload.action === "closed" || payload.action === "reopened")) {
       const issueNumber = payload.issue?.number;
       if (issueNumber != null) {
+        const closed = payload.action === "closed";
         await db
           .update(tareas)
           .set({
-            columnaKanban: payload.action === "closed" ? "hecho" : "por_hacer",
-            githubIssueState: payload.action === "closed" ? "closed" : "open",
+            columnaKanban: closed ? "hecho" : "por_hacer",
+            githubIssueState: closed ? "closed" : "open",
+            actualizadoEn: new Date().toISOString(),
           })
           .where(and(eq(tareas.proyectoId, proj.id), eq(tareas.githubIssueNumber, issueNumber)));
+
+        await db
+          .update(bugs)
+          .set({
+            estado: closed ? "resuelto" : "abierto",
+            resueltoEn: closed ? new Date().toISOString() : null,
+          })
+          .where(and(eq(bugs.proyectoId, proj.id), eq(bugs.githubIssueNumber, issueNumber)));
       }
     }
   }

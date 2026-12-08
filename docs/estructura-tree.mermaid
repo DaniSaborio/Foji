@@ -1,0 +1,58 @@
+%% ============================================================================
+%% FŌJI (FORGE/SH) — ÁRBOL ESTRUCTURAL DEL PROYECTO (FSD + Next.js + Cloudflare)
+%% ============================================================================
+
+flowchart LR
+    ROOT["Foji/ - Raíz del proyecto"]
+
+    %% --- RAMA 1: CONFIGURACIÓN E INFRAESTRUCTURA ---
+    ROOT --> INFRA["Configuración e Infraestructura"]
+    INFRA --> F_WRANGLER["wrangler.jsonc - Worker, dominio foji.forge-sh.dev, D1 y Durable Object"]
+    INFRA --> F_WORKER["worker.ts - Custom Worker: intercepta WS /api/chat y delega HTTP a OpenNext"]
+    INFRA --> F_NEXT["next.config.mjs y open-next.config.ts - Adaptador OpenNext Cloudflare"]
+    INFRA --> F_ENV["env.d.ts y .dev.vars.example - Tipado CloudflareEnv y variables locales"]
+    INFRA --> F_CI[".github/workflows/deploy.yml - CI/CD migraciones D1 y deploy automático"]
+    INFRA --> F_STYLES["tailwind.config.ts y postcss.config.mjs - Paleta FORGE/SH"]
+
+    %% --- RAMA 2: BASE DE DATOS Y SCRIPTS ---
+    ROOT --> DATA["Base de Datos y Seed"]
+    DATA --> D_DRIZZLE["drizzle.config.ts y drizzle/migrations/* - Migraciones SQL versionadas"]
+    DATA --> D_SEED["scripts/seed.ts - Siembra socios y etapas iniciales en D1"]
+    DATA --> D_DB["src/db/ - index.ts (conexión D1) y schema.ts (12 tablas Drizzle)"]
+
+    %% --- RAMA 3: ROUTER NEXT.JS (APP) ---
+    ROOT --> APP["src/app/ - App Router: Páginas, Layouts, API y Server Actions"]
+    APP --> A_ROOT["layout.tsx (LetterGlitch + fuentes) / globals.css / page.tsx (redirect)"]
+    APP --> A_LOGIN["login/page.tsx - Acceso socios con GitHub OAuth"]
+    APP --> A_PUBLIC["p/[token]/ - Portal público cliente (page.tsx + public-chat.tsx)"]
+    APP --> A_API["api/ - Endpoints HTTP"]
+    A_API --> A_API_AUTH["auth/ - github (inicia OAuth), login (email/pass), logout"]
+    A_API --> A_API_GH["github/ - connect (vincular desde perfil), callback (canjea token)"]
+    A_API --> A_API_WH["webhooks/github/route.ts - Recibe issues, push y milestones"]
+    APP --> A_ADMIN["admin/ - Panel protegido por requireSession()"]
+    A_ADMIN --> A_ADM_PAGES["Páginas: layout, page (dashboard), kanban, bugs, clientes/[id], profile, proyectos/[id]"]
+    A_ADMIN --> A_ADM_ACT["actions/ - Server Actions (bugs, clientes, github, profile, proyectos, stages) + sprint-actions"]
+
+    %% --- RAMA 4: DURABLE OBJECTS ---
+    ROOT --> DO["src/durable-objects/"]
+    DO --> DO_ROOM["chat-room.ts - Clase ChatRoom: WebSockets con hibernación, D1 y alertas Telegram"]
+
+    %% --- RAMA 5: BACKEND SERVER (MODELOS Y SERVICIOS) ---
+    ROOT --> SRV["src/server/ - Lógica de negocio y acceso a datos"]
+    SRV --> SRV_MOD["models/ - Queries Drizzle: bug, client, github-account, project, sprint, stage"]
+    SRV --> SRV_SVC["services/ - Casos de uso: bug, client, profile, project, public-project, sprint, stage"]
+
+    %% --- RAMA 6: LIBRERÍAS CORE ---
+    ROOT --> LIB["src/lib/ - Seguridad, Crypto, GitHub y Notificaciones"]
+    LIB --> L_AUTH["auth.ts / session.ts / password.ts / oauth-state.ts - Sesiones HMAC y PBKDF2"]
+    LIB --> L_CRYPTO["crypto.ts y ids.ts - Cifrado AES-256-GCM para tokens y generador UUID/tokens"]
+    LIB --> L_GH["github-oauth.ts y github-app.ts - OAuth, REST API, JWT RS256 y firmas webhook"]
+    LIB --> L_NOTIF["notifications.ts - Capa pluggable de alertas (Telegram)"]
+
+    %% --- RAMA 7: ARQUITECTURA FRONTEND FSD ---
+    ROOT --> FSD["Capa Frontend (Feature-Sliced Design)"]
+    FSD --> W_DIR["src/widgets/ - Bloques compuestos: kanban-board, sprint-board, bugs-list"]
+    FSD --> F_DIR["src/features/ - Acciones UI: repos GitHub, issues, sprints, tareas, bugs, clientes, etapas, link público"]
+    FSD --> E_DIR["src/entities/ - Tipos y UI base: project, task, sprint, bug, client, stage, chat, github-account"]
+    FSD --> C_DIR["src/components/ - UI transversal: chat-box, use-chat, modal, logout-button, LetterGlitch"]
+    FSD --> S_DIR["src/shared/lib/date.ts y public/ - Utilidades de fecha y logos SVG FORGE/SH"]

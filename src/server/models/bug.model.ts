@@ -18,6 +18,8 @@ export async function listBugs(db: ReturnType<typeof getDb>): Promise<Bug[]> {
       estado: bugs.estado,
       proyectoId: bugs.proyectoId,
       proyectoNombre: proyectos.nombre,
+      githubIssueNumber: bugs.githubIssueNumber,
+      githubIssueUrl: bugs.githubIssueUrl,
       creadoEn: bugs.creadoEn,
       resueltoEn: bugs.resueltoEn,
     })
@@ -34,9 +36,15 @@ export async function listBugs(db: ReturnType<typeof getDb>): Promise<Bug[]> {
     status: r.estado as Status,
     projectId: r.proyectoId,
     projectName: r.proyectoNombre,
+    githubIssueNumber: r.githubIssueNumber,
+    githubIssueUrl: r.githubIssueUrl,
     createdAt: r.creadoEn,
     resolvedAt: r.resueltoEn,
   }));
+}
+
+export async function getBugById(db: ReturnType<typeof getDb>, id: string) {
+  return db.select().from(bugs).where(eq(bugs.id, id)).get();
 }
 
 export async function listProjectOptions(
@@ -59,6 +67,8 @@ export async function insertBug(
     priority: Priority;
     projectId: string | null;
     createdBy: string;
+    githubIssueNumber?: number | null;
+    githubIssueUrl?: string | null;
   },
 ): Promise<void> {
   await db.insert(bugs).values({
@@ -69,6 +79,8 @@ export async function insertBug(
     estado: "abierto",
     proyectoId: data.projectId,
     creadoPor: data.createdBy,
+    githubIssueNumber: data.githubIssueNumber ?? null,
+    githubIssueUrl: data.githubIssueUrl ?? null,
   });
 }
 

@@ -26,7 +26,7 @@
     {
       "binding": "DB",
       "database_name": "foji-db",
-      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "database_id": "99edbb83-3488-48e9-a8b8-e9d36795fd32",
       "migrations_dir": "drizzle/migrations"
     }
   ],
@@ -47,29 +47,17 @@
     }
   ],
 
-  // --- R2 (declared for a future file-upload phase; unused for now) ---
-  "r2_buckets": [
-    {
-      "binding": "FILES",
-      "bucket_name": "foji-files"
-    }
-  ],
-
-  // --- Rate limiting (public /p/[token] brute-force protection) ---
-  "unsafe": {
-    "bindings": [
-      {
-        "name": "PUBLIC_RATE_LIMITER",
-        "type": "ratelimit",
-        "namespace_id": "1001",
-        "simple": { "limit": 30, "period": 60 }
-      }
-    ]
-  },
+  // Evita que `wrangler deploy` borre variables agregadas desde el Dashboard de Cloudflare.
+  "keep_vars": true,
 
   "vars": {
-    // Non-secret defaults. Secrets (SESSION_SECRET, GITHUB_APP_*, TELEGRAM_*)
-    // are set via `wrangler secret put` or a .dev.vars file for local dev.
-    "APP_NAME": "Fōji — FORGE/SH"
+    "APP_NAME": "Fōji — FORGE/SH",
+    "APP_URL": "https://foji.forge-sh.dev",
+    "GITHUB_ALLOWED_LOGINS": "DaniSaborio"//se separan por , para agregar otro
   }
 }
+
+   
+
+
+  

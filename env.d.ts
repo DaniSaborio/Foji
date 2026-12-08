@@ -24,6 +24,9 @@ declare global {
     GITHUB_APP_ID?: string;
     GITHUB_APP_CLIENT_ID?: string;
     GITHUB_APP_CLIENT_SECRET?: string;
+    // Aliases soportados si se configuraron con el nombre de OAuth App (README)
+    GITHUB_CLIENT_ID?: string;
+    GITHUB_CLIENT_SECRET?: string;
     GITHUB_APP_PRIVATE_KEY?: string;
     GITHUB_WEBHOOK_SECRET?: string;
     // Lista blanca de logins GitHub que pueden entrar (los dos socios), coma-separada.

@@ -21,8 +21,8 @@ export async function updateBugAction(
   id: string,
   data: { status?: Status; priority?: Priority },
 ) {
-  await requireSession();
-  await bugService.updateBug(id, data);
+  const session = await requireSession();
+  await bugService.updateBug(id, data, session.uid);
   revalidatePath("/admin/bugs");
 }
 

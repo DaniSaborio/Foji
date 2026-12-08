@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { requireSession } from "@/lib/auth";
 import { getClientsPageData } from "@/server/services/client.service";
 import { listClientsLinkedToProject } from "@/server/models/client.model";
+import { findGithubAccountByUserId } from "@/server/models/github-account.model";
 import { getDb } from "@/db";
 import {
   getProjectChatHistory,
@@ -27,19 +29,22 @@ export default async function ProjectDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
+  const session = await requireSession();
   const { id } = await params;
 
   const project = await getProjectDetail(id);
   if (!project) notFound();
 
-  const [stages, events, allClients, linkedClients, sprintBoardData, messages] =
+  const db = getDb();
+  const [stages, events, allClients, linkedClients, sprintBoardData, messages, currentGh] =
     await Promise.all([
       getStages(),
       getProjectEvents(id),
       getClientsPageData(),
-      listClientsLinkedToProject(getDb(), id),
+      listClientsLinkedToProject(db, id),
       getSprintBoardData(id),
       getProjectChatHistory(id),
+      findGithubAccountByUserId(db, session.uid),
     ]);
 
   // Side-effect explícito, separado del fetch de arriba: marca como leídos
@@ -170,7 +175,7 @@ export default async function ProjectDetailPage({
             installationId={project.installationId}
             milestoneId={project.milestoneId}
             milestoneTitle={project.milestoneTitle}
-            creatorLogin={project.creatorGithubLogin}
+            creatorLogin={project.creatorGithubLogin ?? currentGh?.login ?? null}
           />
         </div>
 
