@@ -53,7 +53,7 @@
   "vars": {
     "APP_NAME": "Fōji — FORGE/SH",
     "APP_URL": "https://foji.forge-sh.dev",
-    "GITHUB_ALLOWED_LOGINS": "DaniSaborio"//se separan por , para agregar otro
+        "GITHUB_ALLOWED_LOGINS": "DaniSaborio,ChristopherFZ14"//se separan por , para agregar otro
   }
 }
 
